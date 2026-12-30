@@ -52,6 +52,7 @@ GEM5_DIR=${GEM5_DIR:-/dfence/gem5}
 BENCH_ROOT=${BENCH_ROOT:-/dfence/benchmarks}
 RESULTS_DIR=${RESULTS_DIR:-$BENCH_ROOT/results}
 JASMIN_DIR=${JASMIN_DIR:-$BENCH_ROOT/jasmin/benchs}
+MINCUT_DIR=${MINCUT_DIR:-$BENCH_ROOT/min-cut}
 JOBS=${JOBS:-8}
 BRANCH_OPTIMIZED=${BRANCH_OPTIMIZED:-dfence_opt}
 BRANCH_UNOPTIMIZED=${BRANCH_UNOPTIMIZED:-dfence_unopt}
@@ -63,13 +64,12 @@ ALL_POLICIES="baseline naive smart"
 ALL_INSTRS="dfence fence"
 
 # Accepted when named explicitly, but never expanded by "all"
-EXTRA_POLICIES="jasmin"
+EXTRA_POLICIES="jasmin mincut"
 EXTRA_INSTRS="dfencev1.1 fencev1.1"   # jasmin policy only
 
 # bench:dir  (the benchmark name and its directory under <POLICY>/<ARCH>/)
 BENCHES="chacha20:chacha20 curve25519:curve gimli:gimli keccak:keccak \
-poly1305:poly1305 mlkem:mlkem mldsa44:mldsa44 mldsa65:mldsa65 mldsa87:mldsa87 \
-spectrev1:spectrev1"
+poly1305:poly1305 mlkem:mlkem mldsa44:mldsa44 mldsa65:mldsa65 mldsa87:mldsa87"
 
 # Jasmin-built benchmarks (the dir part is unused: binaries all live in JASMIN_DIR)
 JASMIN_BENCHES="chacha20:jasmin curve25519:jasmin gimli:jasmin keccak:jasmin \
@@ -77,12 +77,19 @@ poly1305:jasmin mlkem:jasmin mldsa44:jasmin mldsa65:jasmin mldsa87:jasmin"
 
 EMBENCH_DIR="embench-iot"
 
+# Root directory holding <arch>/<dir>/bin for a policy
+policy_root() { # policy
+    if [ "$1" = "mincut" ]; then
+        echo "$MINCUT_DIR"
+    else
+        echo "$BENCH_ROOT/$1"
+    fi
+}
 # Path of a benchmark binary. Only the binary for the requested INSTR is
 # accepted: no cross-fallback to another instruction or to the baseline binary.
 bin_path() { # policy arch dir bench instr
     local policy="$1" arch="$2" dir="$3" bench="$4" instr="${5:-}"
-    local base="$BENCH_ROOT/$policy/$arch/$dir/bin"
-
+    local base="$(policy_root "$policy")/$arch/$dir/bin"
     # jasmin: <JASMIN_DIR>/<bench>_jasmin_<instr> (instr: dfence, fence, dfencev1.1, fencev1.1)
     if [ "$policy" = "jasmin" ]; then
         echo "$JASMIN_DIR/${bench}_jasmin_${instr}"
@@ -111,8 +118,7 @@ bin_path() { # policy arch dir bench instr
 # Every Embench binary found in benchmarks/<policy>/<arch>/embench-iot/bin
 embench_entries() { # policy arch instr
     local policy="$1" arch="$2" instr="${3:-}"
-    local dir="$BENCH_ROOT/$policy/$arch/$EMBENCH_DIR/bin" f base bench
-    [ -d "$dir" ] || return 0
+    local dir="$(policy_root "$policy")/$arch/$EMBENCH_DIR/bin" f base bench
     if [ "$policy" = "baseline" ]; then
         for f in "$dir"/*"_${arch}"; do
             [ -e "$f" ] || continue
@@ -266,6 +272,12 @@ for IMPL in $IMPLS; do
                 continue
             fi
 
+            # min-cut: only the architectures that have a directory
+            if [ "$policy" = "mincut" ] && [ ! -d "$MINCUT_DIR/$arch" ]; then
+                echo "-- $IMPL/$arch: no min-cut binaries in $MINCUT_DIR/$arch, skipping"
+                continue
+            fi
+
             if [ "$policy" = "baseline" ]; then
                 for entry in $(entries_for "$policy" "$arch"); do
                     bench="${entry%%:*}"; dir="${entry#*:}"
@@ -279,6 +291,13 @@ for IMPL in $IMPLS; do
                     if [ "$policy" != "jasmin" ]; then
                         case "$instr" in *v1.1) continue ;; esac
                     fi
+
+                    # min-cut insertion only exists for dfence so far
+                    if [ "$policy" = "mincut" ] && [ "$instr" != "dfence" ]; then
+                        echo "-- $IMPL/$arch: min-cut has no $instr binaries, skipping"
+                        continue
+                    fi
+
                     for entry in $(entries_for "$policy" "$arch" "$instr"); do
                         bench="${entry%%:*}"; dir="${entry#*:}"
                         bin="$(bin_path "$policy" "$arch" "$dir" "$bench" "$instr")"
@@ -290,7 +309,6 @@ for IMPL in $IMPLS; do
         done
     done
 done
-
 # ---------- summary ----------
 echo "== done: $ran simulation(s) completed"
 if [ "${#failed[@]}" -gt 0 ]; then
